@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MapLibre + Three.js (Big Red Blocks)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <link
+    href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+
+  <style>
+    html, body, #map {
+      height: 100%;
+      margin: 0;
+    }
+  </style>
+</head>
+
+<body>
+<div id="map"></div>
+
+<script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.min.js"></script>
+
+<script>
+/* =========================
+   1. Map
+========================= */
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://api.maptiler.com/maps/streets/style.json?key=rcLCvf5iysdv7n3SEtiH',
+  center: [-74.006, 40.7128],
+  zoom: 16,
+  pitch: 70,
+  bearing: -20
+});
+
+map.addControl(new maplibregl.NavigationControl());
+
+/* =========================
+   2. Three.js basics
+========================= */
+const scene = new THREE.Scene();
+const camera = new THREE.Camera();
+let renderer;
+
+/* =========================
+   3. Helper: meters → lat/lng
+========================= */
+function metersToLatLngOffset(lat, metersNorth, metersEast) {
+  const latDegreeInMeters = 111320;
+  const lngDegreeInMeters = 111320 * Math.cos(lat * Math.PI / 180);
+  const latOffset = metersNorth / latDegreeInMeters;
+  const lngOffset = metersEast / lngDegreeInMeters;
+  return [lat + latOffset, lng + lngOffset];
+}
+
+/* =========================
+   4. Load blocks from JSON (relative to map center)
+========================= */
+async function loadBlocks(scene) {
+  const res = await fetch('data.json');
+  const data = await res.json();
+
+  // Get current map center
+  const center = map.getCenter();
+  const baseLat = center.lat;
+  const baseLng = center.lng;
+
+  data.forEach(item => {
+    // Apply offset relative to map center
+    const [lat, lng] = metersToLatLngOffset(baseLat, item.offsetNorth || 0, item.offsetEast || 0);
+
+    const mc = maplibregl.MercatorCoordinate.fromLngLat(
+      { lng, lat },
+      0
+    );
+
+    const scale = mc.meterInMercatorCoordinateUnits();
+
+    // 🔴 Geometry is UNIT SIZE, scaling happens via Mercator
+    const geometry = new THREE.BoxGeometry(1, 1, 1);
+
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xff0000,
+      transparent: true,  // Make material see-through
+      opacity: 0.6         // 60% opacity
+    });
+
+    const mesh = new THREE.Mesh(geometry, material);
+
+    // Add black edges to visualize block boundaries clearly
+    const edges = new THREE.EdgesGeometry(geometry);
+    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x000000 }));
+    mesh.add(line);
+
+    // Set scale and position as before
+    mesh.scale.set(
+      item.width * scale,
+      item.height * scale,
+      item.depth * scale
+    );
+
+    mesh.position.set(
+      mc.x,
+      mc.y,
+      mc.z + (item.height * scale) / 2
+    );
+
+    scene.add(mesh);
+  });
+}
+
+/* =========================
+   5. Custom MapLibre layer
+========================= */
+map.on('load', () => {
+  map.addLayer({
+    id: 'threejs-layer',
+    type: 'custom',
+    renderingMode: '3d',
+
+    onAdd(map, gl) {
+      renderer = new THREE.WebGLRenderer({
+        canvas: map.getCanvas(),
+        context: gl,
+        antialias: true
+      });
+      renderer.autoClear = false;
+
+      // Lights
+      scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+
+      const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+      dir.position.set(0, 10, 10);
+      scene.add(dir);
+
+      // Load JSON blocks
+      loadBlocks(scene);
+    },
+
+    render(gl, matrix) {
+      camera.projectionMatrix =
+        new THREE.Matrix4().fromArray(matrix);
+
+      renderer.state.reset();
+      renderer.render(scene, camera);
+      map.triggerRepaint();
+    }
+  });
+});
+</script>
+</body>
+</html>

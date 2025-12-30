@@ -1,134 +1,138 @@
-<!-- rcLCvf5iysdv7n3SEtiH -->
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <title>MapLibre + 3D Blocks Visible</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8" />
+  <title>MapLibre + Three.js (Big Red Blocks)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+  <link
+    href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+
   <style>
     html, body, #map {
       height: 100%;
       margin: 0;
     }
-    #coords {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      background: rgba(255,255,255,0.8);
-      padding: 5px 10px;
-      font-family: sans-serif;
-      font-size: 14px;
-      border-radius: 4px;
-      z-index: 1;
-    }
   </style>
 </head>
+
 <body>
 <div id="map"></div>
-<div id="coords">Lat: 0, Lng: 0</div>
 
 <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.min.js"></script>
 
 <script>
-  // 1️⃣ Initialize MapLibre
-  const map = new maplibregl.Map({
-    container: 'map',
-    style: 'https://api.maptiler.com/maps/streets/style.json?key=rcLCvf5iysdv7n3SEtiH',
-    center: [-74.006, 40.7128],
-    zoom: 16,
-    pitch: 60,
-    bearing: -20
+/* =========================
+   1. Map
+========================= */
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://api.maptiler.com/maps/streets/style.json?key=rcLCvf5iysdv7n3SEtiH',
+  center: [-74.006, 40.7128],
+  zoom: 16,
+  pitch: 70,
+  bearing: -20
+});
+
+map.addControl(new maplibregl.NavigationControl());
+
+/* =========================
+   2. Three.js basics
+========================= */
+const scene = new THREE.Scene();
+const camera = new THREE.Camera();
+let renderer;
+
+/* =========================
+   3. Load blocks from JSON
+========================= */
+async function loadBlocks(scene) {
+  const res = await fetch('data.json');
+  const data = await res.json();
+
+  data.forEach(item => {
+    const mc = maplibregl.MercatorCoordinate.fromLngLat(
+      { lng: item.lng, lat: item.lat },
+      0
+    );
+
+    const scale = mc.meterInMercatorCoordinateUnits();
+
+    // 🔴 Geometry is UNIT SIZE, scaling happens via Mercator
+const geometry = new THREE.BoxGeometry(1, 1, 1);
+
+const material = new THREE.MeshStandardMaterial({
+  color: 0xff0000,
+  transparent: true,  // Make material see-through
+  opacity: 0.6         // 60% opacity
+});
+
+const mesh = new THREE.Mesh(geometry, material);
+
+// Add black edges to visualize block boundaries clearly
+const edges = new THREE.EdgesGeometry(geometry);
+const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x000000 }));
+mesh.add(line);
+
+// Set scale and position as before
+mesh.scale.set(
+  item.width * scale,
+  item.height * scale,
+  item.depth * scale
+);
+
+mesh.position.set(
+  mc.x,
+  mc.y,
+  mc.z + (item.height * scale) / 2
+);
+
+scene.add(mesh);
+
   });
-  map.addControl(new maplibregl.NavigationControl());
+}
 
-  const coordsDiv = document.getElementById('coords');
+/* =========================
+   4. Custom MapLibre layer
+========================= */
+map.on('load', () => {
+  map.addLayer({
+    id: 'threejs-layer',
+    type: 'custom',
+    renderingMode: '3d',
 
-  // 2️⃣ Setup Three.js
-  const scene = new THREE.Scene();
-  const camera = new THREE.Camera();
-  const renderer = new THREE.WebGLRenderer({ alpha: true });
-  renderer.autoClear = false;
+    onAdd(map, gl) {
+      renderer = new THREE.WebGLRenderer({
+        canvas: map.getCanvas(),
+        context: gl,
+        antialias: true
+      });
+      renderer.autoClear = false;
 
-  // 3️⃣ Helper to convert lat/lng to MercatorCoordinate
-  function mapToThree(lng, lat, altitude=0){
-      return maplibregl.MercatorCoordinate.fromLngLat({lng,lat}, altitude);
-  }
+      // Lights
+      scene.add(new THREE.AmbientLight(0xffffff, 0.7));
 
-  // 4️⃣ Add main block (red) that follows map center
-  const mainGeom = new THREE.BoxGeometry(20,50,20);
-  const mainMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
-  const mainBlock = new THREE.Mesh(mainGeom, mainMat);
-  scene.add(mainBlock);
+      const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+      dir.position.set(0, 10, 10);
+      scene.add(dir);
 
-  // 5️⃣ Add other fixed blocks
-  const blocks = [];
-  function addBlock(lng, lat, width, height, depth, color){
-      const geom = new THREE.BoxGeometry(width, height, depth);
-      const mat = new THREE.MeshStandardMaterial({ color });
-      const block = new THREE.Mesh(geom, mat);
+      // Load JSON blocks
+      loadBlocks(scene);
+    },
 
-      const pos = mapToThree(lng, lat, 0);
-      // Scale height properly
-      block.position.set(pos.x, pos.y, pos.z + height * pos.meterInMercatorCoordinateUnits / 2);
-      scene.add(block);
-      blocks.push(block);
-  }
+    render(gl, matrix) {
+      camera.projectionMatrix =
+        new THREE.Matrix4().fromArray(matrix);
 
-  addBlock(-74.006, 40.7128, 20, 50, 20, 0x00ff00);  // green
-  addBlock(-74.0058, 40.7129, 15, 40, 15, 0x0000ff);  // blue
-  addBlock(-74.0062, 40.7127, 25, 60, 25, 0xffff00);  // yellow
-
-  // 6️⃣ Lights
-  const ambient = new THREE.AmbientLight(0xffffff, 0.6);
-  scene.add(ambient);
-  const directional = new THREE.DirectionalLight(0xffffff, 0.8);
-  directional.position.set(100,200,100);
-  scene.add(directional);
-
-  // 7️⃣ Custom MapLibre layer
-  const customLayer = {
-      id: 'threejs-layer',
-      type: 'custom',
-      renderingMode: '3d',
-      onAdd: function(map, gl){
-          renderer.setSize(map.getCanvas().width, map.getCanvas().height);
-          renderer.setClearColor(0x000000,0); // transparent
-      },
-      render: function(gl, matrix){
-          // Update main block to follow map center
-          const center = map.getCenter();
-          const mc = mapToThree(center.lng, center.lat, 0);
-          mainBlock.position.set(mc.x, mc.y, mc.z + 25 * mc.meterInMercatorCoordinateUnits);
-
-          // Rotate main block
-          mainBlock.rotation.y += 0.01;
-
-          // Update coords
-          coordsDiv.innerText = `Lat: ${center.lat.toFixed(6)}, Lng: ${center.lng.toFixed(6)}`;
-
-          // Sync camera
-          const m = new THREE.Matrix4().fromArray(matrix);
-          camera.projectionMatrix = m;
-
-          renderer.state.reset();
-          renderer.render(scene, camera);
-
-          map.triggerRepaint();
-      }
-  };
-
-  map.on('load', () => {
-      map.addLayer(customLayer);
+      renderer.state.reset();
+      renderer.render(scene, camera);
+      map.triggerRepaint();
+    }
   });
-
-  // 8️⃣ Resize
-  window.addEventListener('resize', ()=>{
-      renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-
+});
 </script>
 </body>
 </html>
